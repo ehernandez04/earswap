@@ -60,3 +60,24 @@ function Write-Ico([string]$path, [int]$value) {
 
 Write-Ico (Join-Path $assets 'icon-on.ico') 255
 Write-Ico (Join-Path $assets 'icon-off.ico') 150
+
+# README logo: white earbuds on a dark rounded square, readable on light and dark GitHub themes.
+function Write-Logo([string]$path, [int]$size) {
+    $bmp = New-Object System.Drawing.Bitmap $size, $size
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $r = [int]($size * 0.22); $d = 2 * $r
+    $path2 = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path2.AddArc(0, 0, $d, $d, 180, 90); $path2.AddArc($size - $d - 1, 0, $d, $d, 270, 90)
+    $path2.AddArc($size - $d - 1, $size - $d - 1, $d, $d, 0, 90); $path2.AddArc(0, $size - $d - 1, $d, $d, 90, 90)
+    $path2.CloseFigure()
+    $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Point 0, 0), (New-Object System.Drawing.Point 0, $size), ([System.Drawing.Color]::FromArgb(55, 65, 81)), ([System.Drawing.Color]::FromArgb(17, 24, 39))
+    $g.FillPath($bg, $path2)
+    $pad = [int]($size * 0.18)
+    $inner = [System.Drawing.Image]::FromStream((New-Object System.IO.MemoryStream (, (New-EarbudsPng ($size - 2 * $pad) 255))))
+    $g.DrawImage($inner, $pad, $pad + [int]($size * 0.03), $size - 2 * $pad, $size - 2 * $pad)
+    $g.Dispose()
+    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+    Write-Host "Written $path"
+}
+Write-Logo (Join-Path $assets 'logo.png') 256

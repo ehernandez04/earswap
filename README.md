@@ -1,8 +1,32 @@
-# EarSwap
+<p align="center">
+  <img src="assets/logo.png" width="112" alt="EarSwap logo">
+</p>
 
-Swap your AirPods between an iPhone and a Windows PC with one key — the closest thing to Apple's automatic switching on Windows.
+<h1 align="center">EarSwap</h1>
 
-*[Leer en español](#español)*
+<p align="center">
+  <b>Swap your AirPods between your iPhone and Windows with one key.</b><br>
+  Battery levels, ear detection and auto-pause on Windows — the closest thing to Apple's automatic switching.<br>
+  A free, open-source alternative to paid apps for AirPods on Windows. No drivers, no admin rights, one ~0.5 MB exe.
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/ehernandez04/earswap?label=download&color=2ea44f" alt="Latest release"></a>
+  <a href="../../releases"><img src="https://img.shields.io/github/downloads/ehernandez04/earswap/total?color=blue" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows" alt="Windows 10 | 11">
+  <img src="https://img.shields.io/badge/made%20with-Rust-orange?logo=rust" alt="Made with Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ehernandez04/earswap" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>⬇ Download earswap.exe</b></a> · <a href="#faq">FAQ</a> · <a href="#español">Español</a>
+</p>
+
+<!-- Demo GIF goes here: <p align="center"><img src="docs/demo.gif" width="640" alt="EarSwap demo"></p> -->
+
+## Why
+
+You use AirPods with your iPhone *and* your Windows laptop. On a Mac they'd follow you around; on Windows you dig through Bluetooth settings every time, the PC keeps blasting sound out of the speakers when the AirPods leave, and you never know their battery. EarSwap fixes that from the system tray.
 
 ## What it does
 
@@ -27,8 +51,8 @@ The PC can't grab the AirPods by itself when you press play: Apple's automatic s
 
 ## Install
 
-1. Download `earswap.exe` from [Releases](../../releases).
-2. Run it. Windows SmartScreen may warn that the app is unrecognised (it isn't code-signed): *More info → Run anyway*.
+1. Download `earswap.exe` from the [latest release](../../releases/latest).
+2. Run it. Windows SmartScreen may warn that the app is unrecognised (it isn't code-signed yet): *More info → Run anyway*. The exe is built from this repository by GitHub Actions; you can check the build log of each release.
 3. Right-click the tray icon → **Start with Windows** if you want it on every login.
 
 Requirements: Windows 10 or 11 and AirPods (or other headphones) already paired in Bluetooth settings. No admin rights, nothing else to install.
@@ -61,6 +85,23 @@ Log: `%LOCALAPPDATA%\EarSwap\earswap.log` (tray menu → **Open log**). It lists
 
 Written in Rust with Microsoft's [`windows`](https://github.com/microsoft/windows-rs) crate. A single ~0.5 MB executable with no runtime to install.
 
+## FAQ
+
+**Can it switch noise cancellation / transparency?**
+Not from a normal Windows app — see [What it can't do](#what-it-cant-do). Press and hold the AirPods stem; it works on Windows too. On your iPhone (*Settings → your AirPods → Press and Hold AirPods*) you choose which modes it cycles through.
+
+**Why doesn't my iPhone take the AirPods back right away?**
+The iPhone only grabs them when you start playing something on it, and only if *Settings → your AirPods → Connect to This iPhone* is set to *Automatically*. Or pick them in Control Center → AirPlay.
+
+**Does it work with other headphones?**
+Switching, auto-pause and the shortcut work with any Bluetooth headphones: set `device` to part of their name. Battery and ear detection need AirPods (Apple-made Beats may work too, but are untested).
+
+**Is it safe?**
+It only talks to Windows' own audio and Bluetooth APIs, never to the internet, and needs no admin rights or drivers. The code is short and MIT-licensed — have a look.
+
+**Which AirPods are supported?**
+Developed and tested with AirPods Pro 3. Connecting/switching should work with any model; if battery or ear detection look wrong on yours, please open an issue with the output of `cargo run --example ble_scan`.
+
 ## Build
 
 ```
@@ -71,7 +112,7 @@ Needs Rust (MSVC toolchain) and the Visual Studio Build Tools. Icons are generat
 
 ## Contributing
 
-Issues and pull requests are welcome. If your headphones aren't detected, please attach the start of the log (the `output:` lines).
+Issues, ideas and pull requests are welcome — especially reports from other AirPods / Beats models. If your headphones aren't detected, please attach the start of the log (the `output:` lines).
 
 ## License
 
