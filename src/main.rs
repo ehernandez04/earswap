@@ -4,6 +4,7 @@
 mod app;
 mod audio;
 mod autostart;
+mod ble;
 mod bt;
 mod config;
 mod i18n;

@@ -22,7 +22,12 @@ pub struct Endpoint {
     pub name: String,
     /// EndpointFormFactor: 3 = headphones (stereo music), 5 = headset (hands-free/calls).
     pub form: i32,
+    /// Underlying device instance id, e.g. BTHENUM\{...}_VID&0001004C_PID&2027\... for Bluetooth.
+    pub instance: String,
 }
+
+/// PKEY_Device_InstanceId of the endpoint's device.
+const PKEY_INSTANCE: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xb3f8fa53_0004_438e_9003_51a46e139bfc), pid: 2 };
 
 /// All output devices that are connected or paired-but-disconnected (Bluetooth shows as "unplugged").
 pub fn outputs() -> Result<Vec<Endpoint>> {
@@ -37,7 +42,8 @@ pub fn outputs() -> Result<Vec<Endpoint>> {
             let store = dev.OpenPropertyStore(STGM_READ)?;
             let name = prop_string(&store, &PKEY_Device_FriendlyName);
             let form = prop_u32(&store, &PKEY_AudioEndpoint_FormFactor).map(|f| f as i32).unwrap_or(-1);
-            v.push(Endpoint { id, name, form });
+            let instance = prop_string(&store, &PKEY_INSTANCE);
+            v.push(Endpoint { id, name, form, instance });
         }
     }
     Ok(v)

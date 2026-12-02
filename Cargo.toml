@@ -1,6 +1,6 @@
 [package]
 name = "earswap"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Swap your AirPods between an iPhone and a Windows PC with one key"
 license = "MIT"
@@ -17,8 +17,11 @@ windows-core = "0.101.0"
 [dependencies.windows]
 version = "0.101.0"
 features = [
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
     "Foundation",
     "Foundation_Collections",
+    "Storage_Streams",
     "Media_Control",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",

@@ -13,11 +13,15 @@ AirPods switch automatically between Apple devices, but Windows isn't part of th
   - AirPods on this PC → releases them, so your iPhone can take them back (press play on the iPhone).
 - **When the AirPods connect**, the PC's sound moves to them. Optionally, calls (Teams, Zoom…) stay on another headset, since the AirPods' microphone sounds poor on Windows.
 - **When the AirPods leave** (you released them, or the iPhone took them), whatever was playing on the PC is paused and the sound moves to your other headset instead of blasting out of the speakers. Bring them back with the shortcut and playback resumes.
+- **AirPods battery** (left, right, case, charging) in the tray tooltip and menu, with a low-battery warning.
+- **Ear detection** while they're on this PC: take a bud out and playback pauses, put it back and it resumes.
 - Tray icon (white = on this PC, grey = not, blinking = connecting), notifications, optional start with Windows.
 
 It works with any Bluetooth headphones, not only AirPods: set `device` in the settings.
 
 ## What it can't do
+
+Noise control (ANC / transparency / adaptive) can't be changed from a normal Windows app: it uses an L2CAP channel that Windows doesn't open for apps (only RFCOMM). Press and hold the AirPods stem instead; it works while connected to Windows.
 
 The PC can't grab the AirPods by itself when you press play: Apple's automatic switching uses a private protocol between Apple devices. That's why you use the shortcut. Connecting takes Windows about 10 seconds; most of that is the AirPods leaving the iPhone and the Bluetooth handshake. If the first request is missed, it's sent once more automatically.
 
@@ -40,6 +44,8 @@ Right-click the tray icon → **Settings…** opens `%APPDATA%\EarSwap\config.to
 | `hotkey` | `"Ctrl+Alt+A"` | Modifiers `Ctrl`, `Alt`, `Shift`, `Win` + a letter, digit or `F1`–`F24` |
 | `pause_on_disconnect` | `true` | Pause what's playing when the AirPods leave |
 | `resume_on_connect` | `true` | Resume it when they come back (within 30 min) |
+| `ear_detection` | `true` | AirPods: pause when a bud comes out, resume when it goes back in |
+| `low_battery` | `20` | AirPods: warn at this % (`0` = never) |
 | `notifications` | `true` | Show a notification on every change |
 | `language` | `"auto"` | `"auto"`, `"en"` or `"es"` |
 
@@ -50,6 +56,7 @@ Log: `%LOCALAPPDATA%\EarSwap\earswap.log` (tray menu → **Open log**). It lists
 - **Connect / release**: the Bluetooth audio driver's kernel-streaming property set (`KSPROPSETID_BtAudio`, one-shot reconnect / disconnect), reached from the audio endpoint through its device topology. It's the same request Windows' own *Connect* button ends up sending.
 - **Default output**: `IPolicyConfig::SetDefaultEndpoint`, the undocumented interface the Sound settings use.
 - **Detecting the switch**: `IMMNotificationClient` device-state events, no polling.
+- **Battery and ear detection**: the Bluetooth LE "proximity pairing" advertisements AirPods broadcast for iPhones (Apple company id `0x004C`, type `0x07`), read with a passive `BluetoothLEAdvertisementWatcher`. Nothing is sent to the AirPods. The strongest signal of your model is used, so someone else's identical AirPods very close by could be picked up. `cargo run --example ble_scan` prints these messages for debugging.
 - **Pausing**: `GlobalSystemMediaTransportControlsSessionManager` (the media controls behind the volume flyout).
 
 Written in Rust with Microsoft's [`windows`](https://github.com/microsoft/windows-rs) crate. A single ~0.5 MB executable with no runtime to install.
@@ -78,6 +85,8 @@ Pasa tus AirPods del iPhone al PC con Windows y viceversa con una tecla.
 
 - **`Ctrl+Alt+A`** (o un clic en el icono): si los AirPods están fuera, los conecta al PC; si están en el PC, los suelta para que el iPhone los recupere (dale al play en el iPhone).
 - **Al conectarse**, el sonido del PC va a los AirPods; las llamadas pueden seguir en otros auriculares (`calls_device`).
+- **Batería** de cada auricular y del estuche en el icono, con aviso de batería baja.
+- **Detección de oreja**: al quitarte un auricular se pausa y al ponértelo se reanuda.
 - **Al irse**, pausa lo que sonaba y pasa el sonido a los otros auriculares; al volver, lo reanuda.
 - Icono blanco = en el PC, gris = fuera. Avisos e inicio con Windows opcionales.
 

@@ -12,6 +12,8 @@ pub struct Config {
     pub hotkey: String,
     pub pause_on_disconnect: bool,
     pub resume_on_connect: bool,
+    pub ear_detection: bool,
+    pub low_battery: u8,
     pub notifications: bool,
     pub language: String,
 }
@@ -24,6 +26,8 @@ impl Default for Config {
             hotkey: "Ctrl+Alt+A".into(),
             pause_on_disconnect: true,
             resume_on_connect: true,
+            ear_detection: true,
+            low_battery: 20,
             notifications: true,
             language: "auto".into(),
         }
@@ -47,6 +51,12 @@ pause_on_disconnect = true
 
 # When they come back within 30 minutes, resume what was paused.
 resume_on_connect = true
+
+# AirPods only: pause when you take one out while they're on this PC, resume when it goes back in.
+ear_detection = true
+
+# AirPods only: warn when a bud's battery drops to this % (0 = never).
+low_battery = 20
 
 # Show a notification on every change.
 notifications = true

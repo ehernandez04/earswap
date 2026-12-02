@@ -24,7 +24,10 @@ pub fn pause_all() -> Result<Vec<String>> {
             paused.push(s.SourceAppUserModelId().map(|h| h.to_string_lossy()).unwrap_or_default());
         }
     }
-    *PAUSED.lock().unwrap() = if paused.is_empty() { None } else { Some((Instant::now(), paused.clone())) };
+    // Keep an earlier list if nothing new was playing (e.g. ear detection paused, then the AirPods left).
+    if !paused.is_empty() {
+        *PAUSED.lock().unwrap() = Some((Instant::now(), paused.clone()));
+    }
     Ok(paused)
 }
 

@@ -4,6 +4,7 @@ use crate::audio::{self, Endpoint};
 use crate::config::{self, Config};
 use crate::i18n::{self, Text};
 use crate::util::{copy_wide, pcwstr, wide};
+use crate::ble::{self, Pods};
 use crate::{autostart, bt, log, media};
 use std::cell::RefCell;
 use std::time::{Duration, Instant, SystemTime};
@@ -24,6 +25,13 @@ const TRAY_SELECT: u32 = WM_USER;
 const TRAY_KEYSELECT: u32 = WM_USER + 1;
 const WM_APP_DEVICE: u32 = WM_APP + 2;
 const WM_APP_PAUSED: u32 = WM_APP + 3;
+const WM_APP_PODS: u32 = WM_APP + 4;
+const TIMER_EAR: usize = 4;
+const TIMER_STALE: usize = 5;
+/// A change in how many buds are in your ears must hold this long before pausing/resuming.
+const EAR_SETTLE: Duration = Duration::from_millis(300);
+/// Battery info older than this is no longer shown.
+const PODS_STALE: Duration = Duration::from_secs(120);
 const HOTKEY_ID: i32 = 1;
 const TIMER_CONNECT: usize = 1;
 const TIMER_BLINK: usize = 2;
@@ -64,6 +72,13 @@ struct App {
     icon_large: HICON,
     taskbar_created: u32,
     _watch: Option<audio::Watch>,
+    ble: Option<ble::Watch>,
+    ble_model: Option<u16>,
+    pods: Option<Pods>,
+    /// Buds in ears as last acted upon, and how many there were before ear detection paused.
+    ear_count: u8,
+    ear_paused_from: Option<u8>,
+    low_battery_warned: bool,
 }
 
 thread_local! {
@@ -85,6 +100,18 @@ fn short_name(name: &str) -> String {
         (Some(a), Some(b)) if b > a + 1 => name[a + 1..b].to_string(),
         _ => name.to_string(),
     }
+}
+
+/// Pauses (`resume == false`) or resumes media on a worker thread (WinRT calls block).
+fn spawn_media(resume: bool) {
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let (verb, r) = if resume { ("resumed", media::resume_paused()) } else { ("paused", media::pause_all()) };
+        match r {
+            Ok(apps) => apps.iter().for_each(|a| log::write(&format!("  {verb}: {a}"))),
+            Err(e) => log::write(&format!("  media control failed: {e}")),
+        }
+    });
 }
 
 fn is_hands_free(e: &Endpoint) -> bool {
@@ -119,9 +146,132 @@ impl App {
         } else {
             self.text.tip_off
         };
-        match &self.hotkey {
-            Some(h) => format!("{base}\n{h}"),
-            None => base.to_string(),
+        let mut tip = base.to_string();
+        if let Some(b) = self.battery_line() {
+            tip.push('\n');
+            tip.push_str(&b);
+        }
+        if let Some(h) = &self.hotkey {
+            tip.push('\n');
+            tip.push_str(h);
+        }
+        tip
+    }
+
+    /// "Izq. 60% · Der. 100% · Estuche 70% ⚡" (unknown parts left out).
+    /// Values not reported for a while (bud in the case, lid closed) show their age.
+    fn battery_line(&self) -> Option<String> {
+        let known = self.ble.as_ref()?.known();
+        let parts: Vec<String> = [self.text.left, self.text.right, self.text.case]
+            .into_iter()
+            .zip(known)
+            .filter_map(|(label, k)| {
+                let (v, charging, t) = k?;
+                let mins = t.elapsed().as_secs() / 60;
+                Some(if mins == 0 {
+                    format!("{label} {v}%{}", if charging { " ⚡" } else { "" })
+                } else {
+                    format!("{label} {v}% ({})", self.text.ago.replace("{n}", &mins.to_string()))
+                })
+            })
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    /// (Re)starts the Bluetooth LE listener when the earbuds are Apple ones.
+    fn start_ble(&mut self) {
+        let model = self.ear.as_ref().and_then(|e| ble::apple_model(&e.music.instance));
+        if model == self.ble_model && (self.ble.is_some() || model.is_none()) {
+            return;
+        }
+        self.ble = None;
+        self.ble_model = model;
+        self.pods = None;
+        let Some(m) = model else { return };
+        match ble::watch(m, self.hwnd, WM_APP_PODS) {
+            Ok(w) => {
+                log::write(&format!("listening for battery / in-ear status (model 0x{m:04X})"));
+                self.ble = Some(w);
+            }
+            Err(e) => log::write(&format!("bluetooth LE listener unavailable: {e}")),
+        }
+    }
+
+    /// New battery / in-ear status from the LE listener.
+    fn on_pods(&mut self) {
+        let Some((p, _)) = self.ble.as_ref().and_then(|b| b.current()) else { return };
+        if self.pods != Some(p) {
+            log::write(&format!(
+                "pods: L {:?}{} R {:?}{} case {:?}{} in-ear L {} R {}",
+                p.left,
+                if p.charging_left { "+" } else { "" },
+                p.right,
+                if p.charging_right { "+" } else { "" },
+                p.case,
+                if p.charging_case { "+" } else { "" },
+                p.in_ear_left,
+                p.in_ear_right
+            ));
+        }
+        self.pods = Some(p);
+        self.tray_update();
+        self.check_battery(&p);
+        if p.in_ear_count() != self.ear_count {
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_EAR, EAR_SETTLE.as_millis() as u32, None);
+            }
+        }
+    }
+
+    fn check_battery(&mut self, p: &Pods) {
+        let threshold = self.cfg.low_battery;
+        // Buds not charging (i.e. out of the case) with a known level.
+        let levels: Vec<u8> = [(p.left, p.charging_left), (p.right, p.charging_right)]
+            .into_iter()
+            .filter_map(|(v, c)| if c { None } else { v })
+            .collect();
+        let Some(&lowest) = levels.iter().min() else { return };
+        if threshold > 0 && lowest <= threshold && !self.low_battery_warned {
+            self.low_battery_warned = true;
+            let body = self.text.low_battery_body.replace("{levels}", &self.battery_line().unwrap_or_default());
+            self.notify(self.text.low_battery_title, &body);
+        } else if lowest > threshold.saturating_add(10) || p.charging_left || p.charging_right {
+            self.low_battery_warned = false;
+        }
+    }
+
+    /// The number of buds in your ears changed and held: pause or resume like an iPhone does.
+    fn on_ear_settled(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_EAR);
+        }
+        let Some(p) = self.pods else { return };
+        let (before, now) = (self.ear_count, p.in_ear_count());
+        if before == now {
+            return;
+        }
+        self.ear_count = now;
+        if !self.cfg.ear_detection || !self.connected {
+            return;
+        }
+        if now < before && self.ear_paused_from.is_none() {
+            log::write(&format!("bud taken out ({before} -> {now}): pausing"));
+            self.ear_paused_from = Some(before);
+            spawn_media(false);
+        } else if let Some(from) = self.ear_paused_from
+            && now >= from
+        {
+            log::write(&format!("bud back in ({before} -> {now}): resuming"));
+            self.ear_paused_from = None;
+            spawn_media(true);
+        }
+    }
+
+    fn drop_stale_pods(&mut self) {
+        let stale = self.ble.as_ref().and_then(|b| b.current()).is_none_or(|(_, t)| t.elapsed() > PODS_STALE);
+        if stale && self.pods.is_some() {
+            self.pods = None;
+            self.tray_update();
         }
     }
 
@@ -224,12 +374,14 @@ impl App {
             if let Some(e) = &self.ear {
                 log::write(&format!("earbuds: {} / hands-free: {}", e.music.name, e.hands_free.as_ref().map_or("-", |h| &h.name)));
             }
+            self.start_ble();
         }
         let now = self.ear.as_ref().is_some_and(|e| audio::is_active(&e.music.id));
         if now == self.connected {
             return;
         }
         self.connected = now;
+        self.ear_paused_from = None; // connect/disconnect handle pausing from here
         if now && let Some(t) = self.connect_started {
             log::write(&format!("connected in {:.1} s", t.elapsed().as_secs_f32()));
         }
@@ -392,6 +544,11 @@ impl App {
                     self.notify(self.text.error_title, self.text.timeout_body);
                 }
             }
+            TIMER_EAR => self.on_ear_settled(),
+            TIMER_STALE => {
+                self.drop_stale_pods();
+                self.tray_update(); // refresh the "N min ago" in the tooltip
+            }
             _ => {}
         }
     }
@@ -402,14 +559,19 @@ fn open_in_notepad(path: &std::path::Path) {
 }
 
 fn show_menu(hwnd: HWND) {
-    let Some((connected, hotkey, text)) = with_app(|a| {
+    let Some((connected, hotkey, text, battery)) = with_app(|a| {
         a.reload_config_if_changed();
-        (a.connected, a.hotkey.clone(), a.text)
+        (a.connected, a.hotkey.clone(), a.text, a.battery_line())
     }) else {
         return;
     };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
+        let wb = wide(&battery.unwrap_or_default());
+        if wb.len() > 1 {
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, pcwstr(&wb));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        }
         let mut label = if connected { text.menu_release } else { text.menu_connect }.to_string();
         if let Some(h) = hotkey {
             label = format!("{label}\t{h}");
@@ -495,6 +657,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             with_app(|a| a.after_disconnect(wp.0));
             LRESULT(0)
         }
+        WM_APP_PODS => {
+            with_app(|a| a.on_pods());
+            LRESULT(0)
+        }
         WM_TIMER => {
             with_app(|a| a.on_timer(wp.0));
             LRESULT(0)
@@ -558,6 +724,12 @@ pub fn run() -> Result<()> {
             icon_large: icon(ICON_ON, LIM_LARGE),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             _watch: None,
+            ble: None,
+            ble_model: None,
+            pods: None,
+            ear_count: 0,
+            ear_paused_from: None,
+            low_battery_warned: false,
         };
         // List every output once: makes "it doesn't find my device" easy to diagnose from the log.
         for e in audio::outputs().unwrap_or_default() {
@@ -576,6 +748,8 @@ pub fn run() -> Result<()> {
         }
         app.tray_add();
         app.register_hotkey();
+        app.start_ble();
+        SetTimer(Some(hwnd), TIMER_STALE, 30_000, None);
         match audio::watch(hwnd, WM_APP_DEVICE) {
             Ok(w) => app._watch = Some(w),
             Err(e) => log::write(&format!("cannot watch audio devices: {e}")),
