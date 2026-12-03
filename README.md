@@ -124,6 +124,12 @@ Issues, ideas and pull requests are welcome — especially reports from other Ai
 
 Pasa tus AirPods del iPhone al PC con Windows y viceversa con una tecla.
 
+### Por qué
+
+Usas los AirPods con el iPhone *y* con el portátil Windows. En un Mac te seguirían solos; en Windows tienes que entrar en los ajustes de Bluetooth cada vez, el PC sigue sonando a todo volumen por los altavoces cuando los AirPods se van y nunca sabes cuánta batería les queda. EarSwap lo resuelve desde la bandeja del sistema.
+
+### Qué hace
+
 - **`Ctrl+Alt+A`** (o un clic en el icono): si los AirPods están fuera, los conecta al PC; si están en el PC, los suelta para que el iPhone los recupere (dale al play en el iPhone).
 - **Al conectarse**, el sonido del PC va a los AirPods; las llamadas pueden seguir en otros auriculares (`calls_device`).
 - **Batería** de cada auricular y del estuche en el icono, con aviso de batería baja.
@@ -132,3 +138,22 @@ Pasa tus AirPods del iPhone al PC con Windows y viceversa con una tecla.
 - Icono blanco = en el PC, gris = fuera. Avisos e inicio con Windows opcionales.
 
 Descarga `earswap.exe` en [Releases](../../releases). Si Windows SmartScreen avisa: *Más información → Ejecutar de todas formas*. Los ajustes están en `%APPDATA%\EarSwap\config.toml` (menú del icono → **Ajustes…**).
+
+### Preguntas frecuentes
+
+**¿Puede cambiar la cancelación de ruido o el modo ambiente?**
+No desde una app normal de Windows: ese control usa un canal L2CAP que Windows no abre a las aplicaciones (solo RFCOMM). Mantén pulsado el tallo de los AirPods; también funciona con ellos conectados a Windows. En el iPhone (*Ajustes → tus AirPods → Mantener pulsado*) eliges qué modos va alternando.
+
+**¿Por qué el iPhone no recupera los AirPods al momento?**
+El iPhone solo se conecta a ellos cuando empiezas a reproducir algo en él, y solo si en *Ajustes → tus AirPods → Conectar a este iPhone* está elegido *Automáticamente*. También puedes elegirlos en el Centro de control → AirPlay.
+
+**¿Funciona con otros auriculares?**
+El cambio, la pausa automática y el atajo funcionan con cualquier auricular Bluetooth: pon en `device` parte de su nombre. La batería y la detección de oreja necesitan AirPods (los Beats de Apple quizá también, pero no se han probado).
+
+**¿Es seguro?**
+Solo usa las API de audio y Bluetooth del propio Windows, nunca se conecta a internet y no necesita permisos de administrador ni drivers. El código es corto y tiene licencia MIT: puedes revisarlo.
+
+**¿Qué AirPods son compatibles?**
+Está desarrollado y probado con AirPods Pro 3. Conectar y cambiar deberían funcionar con cualquier modelo; si la batería o la detección de oreja salen mal con los tuyos, abre un issue con la salida de `cargo run --example ble_scan`.
+
+No está afiliado a Apple ni cuenta con su respaldo. AirPods e iPhone son marcas de Apple Inc.
