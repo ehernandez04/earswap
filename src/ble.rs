@@ -82,23 +82,72 @@ const SOURCE_TTL: Duration = Duration::from_secs(20);
 /// Last reported level of one part (left, right, case): (percent, charging, when).
 pub type Known = Option<(u8, bool, Instant)>;
 
+/// Another source must be this much stronger (dB, averaged) to replace the one we follow.
+const SWITCH_MARGIN: f32 = 10.0;
+
+struct Source {
+    /// Averaged signal strength: single readings jump by 10 dB or more.
+    rssi: f32,
+    pods: Pods,
+    seen: Instant,
+}
+
+/// What the followed source last said. `source` is its (random, rotating) address: statuses with
+/// different sources may come from different pairs, so never compare one with the other.
+#[derive(Clone, Copy)]
+pub struct Status {
+    pub source: u64,
+    pub pods: Pods,
+    pub seen: Instant,
+}
+
 #[derive(Default)]
 struct Shared {
-    sources: HashMap<u64, (i16, Pods, Instant)>,
-    current: Option<(Pods, Instant)>,
+    sources: HashMap<u64, Source>,
+    current: Option<Status>,
     /// AirPods only report a bud's battery while it's out of the case (and the case's while
     /// its lid is open), so remember the last value of each.
     known: [Known; 3],
 }
 
 impl Shared {
-    /// The strongest recent source is taken to be ours (both pods of a pair agree anyway).
-    fn best(&self) -> Option<Pods> {
-        self.sources
-            .values()
-            .filter(|(rssi, _, t)| *rssi >= MIN_RSSI && t.elapsed() < SOURCE_TTL)
-            .max_by_key(|(rssi, _, _)| *rssi)
-            .map(|(_, p, _)| *p)
+    /// Records an advertisement. Returns whether the followed source or its status changed.
+    ///
+    /// Someone nearby may have the same AirPods model, and nothing in the message says whose
+    /// they are. So follow one source, the strongest, and stay with it while it is heard.
+    fn receive(&mut self, addr: u64, rssi: i16, pods: Pods, now: Instant) -> bool {
+        self.sources.retain(|_, s| now.duration_since(s.seen) < SOURCE_TTL);
+        let rssi = rssi as f32;
+        let s = self.sources.entry(addr).or_insert(Source { rssi, pods, seen: now });
+        s.rssi += (rssi - s.rssi) * 0.2;
+        s.pods = pods;
+        s.seen = now;
+
+        let Some((&best, strongest)) = self
+            .sources
+            .iter()
+            .filter(|(_, s)| s.rssi >= MIN_RSSI as f32)
+            .max_by(|a, b| a.1.rssi.total_cmp(&b.1.rssi))
+        else {
+            return false;
+        };
+        let followed = self.current.map(|c| c.source).filter(|a| {
+            self.sources.get(a).is_some_and(|s| s.rssi >= MIN_RSSI as f32 && strongest.rssi < s.rssi + SWITCH_MARGIN)
+        });
+        let source = followed.unwrap_or(best);
+        let s = &self.sources[&source];
+        let (p, seen) = (s.pods, s.seen);
+        let changed = self.current.map(|c| (c.source, c.pods)) != Some((source, p));
+        self.current = Some(Status { source, pods: p, seen });
+        if source == addr {
+            let parts = [(p.left, p.charging_left), (p.right, p.charging_right), (p.case, p.charging_case)];
+            for (slot, (level, charging)) in self.known.iter_mut().zip(parts) {
+                if let Some(l) = level {
+                    *slot = Some((l, charging, now));
+                }
+            }
+        }
+        changed
     }
 }
 
@@ -109,7 +158,7 @@ pub struct Watch {
 
 impl Watch {
     /// Latest status and when it was last confirmed by an advertisement.
-    pub fn current(&self) -> Option<(Pods, Instant)> {
+    pub fn current(&self) -> Option<Status> {
         self.shared.lock().unwrap().current
     }
 
@@ -143,20 +192,7 @@ pub fn watch(model: u16, hwnd: HWND, msg: u32) -> Result<Watch> {
                 let mut v = vec![0u8; buf.Length()? as usize];
                 DataReader::FromBuffer(&buf)?.ReadBytes(&mut v)?;
                 let Some(p) = parse(model, &v) else { continue };
-                let mut sh = s.lock().unwrap();
-                let now = Instant::now();
-                sh.sources.retain(|_, (_, _, t)| t.elapsed() < SOURCE_TTL);
-                sh.sources.insert(a.BluetoothAddress()?, (a.RawSignalStrengthInDBm()?, p, now));
-                let Some(best) = sh.best() else { continue };
-                let changed = sh.current.map(|(c, _)| c) != Some(best);
-                sh.current = Some((best, now));
-                let parts = [(best.left, best.charging_left), (best.right, best.charging_right), (best.case, best.charging_case)];
-                for (slot, (level, charging)) in sh.known.iter_mut().zip(parts) {
-                    if let Some(l) = level {
-                        *slot = Some((l, charging, now));
-                    }
-                }
-                drop(sh);
+                let changed = s.lock().unwrap().receive(a.BluetoothAddress()?, a.RawSignalStrengthInDBm()?, p, Instant::now());
                 if changed {
                     unsafe {
                         let _ = PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(0), LPARAM(0));
@@ -217,6 +253,45 @@ mod tests {
     fn rejects_other_models_and_devices() {
         assert!(parse(0x2027, &hex("07 19 01 19 20 22 FA 8F 10 00 05")).is_none()); // other AirPods model
         assert!(parse(0x2027, &hex("07 11 06 D8 34 93 17 E1 C4 B4 27")).is_none()); // not a pods message
+    }
+
+    fn pods(left: u8, right: Option<u8>) -> Pods {
+        Pods { left: Some(left), right, in_ear_left: true, in_ear_right: right.is_some(), ..Default::default() }
+    }
+
+    // Two people with the same model side by side: their statuses must not be mixed.
+    #[test]
+    fn follows_one_pair_when_two_are_near() {
+        let (mut sh, t) = (Shared::default(), Instant::now());
+        let (ours, other) = (pods(70, None), pods(80, Some(80)));
+        assert!(sh.receive(1, -40, ours, t));
+        for i in 1..50 {
+            let now = t + Duration::from_secs(i);
+            // The other pair is sometimes the stronger one for a moment.
+            assert!(!sh.receive(2, if i % 5 == 0 { -38 } else { -48 }, other, now));
+            assert!(!sh.receive(1, if i % 5 == 0 { -50 } else { -38 }, ours, now));
+        }
+        let c = sh.current.unwrap();
+        assert_eq!((c.source, c.pods), (1, ours));
+        assert_eq!(sh.known[1], None); // the other pair's right bud isn't shown as ours
+    }
+
+    #[test]
+    fn reports_changes_of_the_followed_pair() {
+        let (mut sh, t) = (Shared::default(), Instant::now());
+        sh.receive(1, -40, pods(70, Some(70)), t);
+        assert!(sh.receive(1, -40, pods(70, None), t + Duration::from_secs(1)));
+        assert_eq!(sh.current.unwrap().pods.in_ear_count(), 1);
+    }
+
+    #[test]
+    fn moves_on_when_the_source_goes_quiet_or_another_is_clearly_closer() {
+        let (mut sh, t) = (Shared::default(), Instant::now());
+        sh.receive(1, -40, pods(70, None), t);
+        sh.receive(2, -45, pods(80, None), t + SOURCE_TTL); // e.g. the address rotated
+        assert_eq!(sh.current.unwrap().source, 2);
+        sh.receive(3, -30, pods(90, None), t + SOURCE_TTL);
+        assert_eq!(sh.current.unwrap().source, 3);
     }
 
     #[test]

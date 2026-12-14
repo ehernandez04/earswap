@@ -1,6 +1,6 @@
 [package]
 name = "earswap"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Swap your AirPods between an iPhone and a Windows PC with one key"
 license = "MIT"

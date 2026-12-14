@@ -75,6 +75,8 @@ struct App {
     ble: Option<ble::Watch>,
     ble_model: Option<u16>,
     pods: Option<Pods>,
+    /// Who sent `pods`; see `ble::Status::source`.
+    pods_source: Option<u64>,
     /// Buds in ears as last acted upon, and how many there were before ear detection paused.
     ear_count: u8,
     ear_paused_from: Option<u8>,
@@ -199,7 +201,7 @@ impl App {
 
     /// New battery / in-ear status from the LE listener.
     fn on_pods(&mut self) {
-        let Some((p, _)) = self.ble.as_ref().and_then(|b| b.current()) else { return };
+        let Some(ble::Status { source, pods: p, .. }) = self.ble.as_ref().and_then(|b| b.current()) else { return };
         if self.pods != Some(p) {
             log::write(&format!(
                 "pods: L {:?}{} R {:?}{} case {:?}{} in-ear L {} R {}",
@@ -216,6 +218,15 @@ impl App {
         self.pods = Some(p);
         self.tray_update();
         self.check_battery(&p);
+        if self.pods_source != Some(source) {
+            // Another address: maybe someone else's pair, so a different count isn't a bud going in or out.
+            self.pods_source = Some(source);
+            self.ear_count = p.in_ear_count();
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_EAR);
+            }
+            return;
+        }
         if p.in_ear_count() != self.ear_count {
             unsafe {
                 SetTimer(Some(self.hwnd), TIMER_EAR, EAR_SETTLE.as_millis() as u32, None);
@@ -268,7 +279,7 @@ impl App {
     }
 
     fn drop_stale_pods(&mut self) {
-        let stale = self.ble.as_ref().and_then(|b| b.current()).is_none_or(|(_, t)| t.elapsed() > PODS_STALE);
+        let stale = self.ble.as_ref().and_then(|b| b.current()).is_none_or(|s| s.seen.elapsed() > PODS_STALE);
         if stale && self.pods.is_some() {
             self.pods = None;
             self.tray_update();
@@ -727,6 +738,7 @@ pub fn run() -> Result<()> {
             ble: None,
             ble_model: None,
             pods: None,
+            pods_source: None,
             ear_count: 0,
             ear_paused_from: None,
             low_battery_warned: false,
